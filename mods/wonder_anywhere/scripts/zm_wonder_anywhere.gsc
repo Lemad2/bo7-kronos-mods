@@ -1,4 +1,4 @@
-// Wonder Weapons Anywhere v1.9
+// Wonder Weapons Anywhere v2.4.1
 // Each map's wonder weapon keeps its special attacks in a script that ships
 // only with that map. Anywhere else the gun exists but those attacks don't.
 // This rebuilds them with the game's own damage, range and timing values, and
@@ -59,6 +59,11 @@ function private on_spawned( params )
     self thread watch_finisher();
     self thread watch_gauntlet();
     self thread watch_lgm_ammo();
+    self.wa_gl_switch = undefined;
+    self thread weapon_visuals();
+    if ( level.wa_firefly )
+        self thread gauntlet_switch();
+    self thread jotunn_windup();
     self thread class_sundergat();
 }
 
@@ -123,7 +128,7 @@ function private load_effects()
     level thread load_effect( "wa_ufo_return", "vfx_sat_ins_mtx_ww_zrichtofen_ufo_return" );
     level thread load_effect( "wa_ufo_beam", "vfx_sat_gameplay_zm_battle_tethering_variant_beam_pink" );
 
-    level thread load_effect( "wa_purge", "vfx_t10_gameplay_zm_weapons_perk_shatterblast_lvl0_explo_100_units" );
+    level thread load_effect( "wa_purge", "vfx_t10_gameplay_zm_weapons_fld_tesla_storm_shockwave" );
     level thread load_effect( "wa_soul", "vfx_t10_gameplay_zm_weapons_aat_cryofreeze_impact" );
     level thread load_effect( "wa_soul_beam", "vfx_sat_gameplay_zm_battle_tethering_variant_beam_blue" );
 
@@ -132,7 +137,7 @@ function private load_effects()
     level thread load_effect( "wa_spirit_hit", "vfx_sat_ins_ww_hornet_spirit_energy_burst" );
     level thread load_effect( "wa_cyclone_start", "vfx_sat_gameplay_zm_weapons_fld_wf_wild_fire_ball_explo" );
     level thread load_effect( "wa_cyclone_end", "vfx_sat_gameplay_zm_weapons_fld_wf_wild_fire_tornado_disperse" );
-    level thread load_effect( "wa_frost", "vfx_t10_gameplay_zm_weapons_aat_cryofreeze_impact" );
+    level thread load_effect( "wa_fire_impact", "vfx_sat_gameplay_zm_weapons_fld_wf_wild_fire_zmb_imp" );
     level thread load_effect( "wa_frost_pap", "vfx_t10_gameplay_zm_weapons_aat_cryofreeze_impact" );
     level thread load_effect( "wa_recall", "vfx_t10_gameplay_zm_weapons_fld_dark_flare_beam_impact" );
 }
@@ -463,6 +468,188 @@ function private hurt_line( owner, a, b, r, amount, mod, weapon, limit )
     return level.wa_hl_n;
 }
 
+// Shared player parts are independent of the map-specific world models.
+function private weapon_visuals()
+{
+    level endon( #"game_ended" );
+    self endon( #"disconnect" );
+    self endon( #"wa_restart" );
+    self clear_visuals();
+
+    while ( true )
+    {
+        wait 0.05;
+        if ( !isalive( self ) || !isdefined( self.currentweapon ) )
+        {
+            self clear_visuals();
+            continue;
+        }
+
+        if ( isdefined( self.wa_gl_switch ) && self holds( "sat_ww_firefly_zm" ) )
+            continue;
+        if ( !isdefined( self.wa_visual_gun ) || self.wa_visual_gun != self.currentweapon )
+        {
+            self clear_visuals();
+            self.wa_visual_gun = self.currentweapon;
+            if ( !self holds( "sat_ww_ruby_zm" ) && !self holds( "sat_ww_firefly_zm" ) && !self holds( "sat_ww_hornet_zm" ) && !self holds( "sat_ww_scarab_zm" ) && !self holds( "sat_ww_locust_zm" ) )
+                continue;
+            self.wa_visual_tail = "";
+            if ( is_pap( self, self.currentweapon ) )
+            {
+                self.wa_visual_tail = "_pap";
+            }
+
+            if ( level.wa_ruby && self holds( "sat_ww_ruby_zm" ) )
+                self.wa_ambient = "ww_ruby_ambient";
+            else if ( level.wa_firefly && self holds( "sat_ww_firefly_zm" ) )
+                self.wa_ambient = "fireflyww_ambient";
+            else if ( level.wa_hornet && self holds( "sat_ww_hornet_zm" ) )
+                self.wa_ambient = "ww_hornet_ambient";
+            else if ( level.wa_scarab && self holds( "sat_ww_scarab_zm" ) )
+                self.wa_ambient = "scarabww_ambient";
+            else if ( level.wa_locust && self holds( "sat_ww_locust_zm" ) )
+            {
+                self.wa_show_star = 1;
+                self jotunn_charge( 0 );
+            }
+
+            if ( isdefined( self.wa_ambient ) )
+            {
+                self.wa_ambient_state = "on" + self.wa_visual_tail;
+                if ( self.wa_ambient == "ww_hornet_ambient" )
+                    self.wa_ambient_state = "on";
+                if ( self show( self.wa_ambient, self.wa_ambient_state ) )
+                    used( self.wa_ambient );
+            }
+        }
+
+        if ( isdefined( self.wa_ambient ) && self.wa_ambient == "fireflyww_ambient" )
+            self gauntlet_display();
+    }
+}
+
+// Clear player-bound effects before the outgoing viewmodel is detached.
+function private gauntlet_switch()
+{
+    level endon( #"game_ended" );
+    self endon( #"wa_restart" );
+    self endon( #"disconnect" );
+    while ( true )
+    {
+        self waittill( #"weapon_switch_started" );
+        if ( !self holds( "sat_ww_firefly_zm" ) && !isdefined( self.wa_gl_charging ) && ( !isdefined( self.wa_ambient ) || self.wa_ambient != "fireflyww_ambient" ) )
+            continue;
+
+        self.wa_gl_switch = 1;
+        self gauntlet_clear();
+        self.wa_visual_gun = undefined;
+        used( "gauntlet_switch_resets" );
+        self utility::waittill_any_timeout( 1.5, "weapon_change", "weapon_switch_canceled", "death" );
+        self.wa_gl_switch = undefined;
+        if ( !self holds( "sat_ww_firefly_zm" ) )
+            self gauntlet_clear();
+        else
+            self.wa_visual_gun = undefined;
+    }
+}
+
+function private gauntlet_clear()
+{
+    if ( !level.wa_firefly )
+        return;
+    self gauntlet_end_charge();
+    self show( "fireflyww_ball", "off" );
+    self show( "fireflyww_ammo_counter", "0" );
+    self show( "fireflyww_ambient", "off" );
+    self.wa_ball = undefined;
+    self.wa_counter = undefined;
+    if ( isdefined( self.wa_ambient ) && self.wa_ambient == "fireflyww_ambient" )
+        self.wa_ambient = undefined;
+    if ( isdefined( self.wa_heal_lit ) )
+    {
+        self notify( #"wa_heal_glow" );
+        self show( "lightray_fx", "off" );
+        self.wa_heal_lit = undefined;
+    }
+}
+
+function private gauntlet_end_charge()
+{
+    if ( level.wa_firefly && ( isdefined( self.wa_gl_charging ) || self utility::function_9f2c41c1dcc8c94( "fireflyww_charge", "start" ) ) )
+    {
+        self show( "fireflyww_charge", "end" );
+        self.wa_gl_charging = undefined;
+    }
+}
+
+function private clear_visuals()
+{
+    if ( level.wa_firefly && ( isdefined( self.wa_gl_charging ) || isdefined( self.wa_heal_lit ) || ( isdefined( self.wa_ambient ) && self.wa_ambient == "fireflyww_ambient" ) ) )
+        self gauntlet_clear();
+    if ( isdefined( self.wa_ambient ) )
+    {
+        self show( self.wa_ambient, "off" );
+        if ( self.wa_ambient == "ww_ruby_ambient" )
+            self show( "ww_ruby_replenish", "off" );
+    }
+    if ( isdefined( self.wa_show_star ) )
+    {
+        self show( "ww_locust_charge", "off" );
+        self show( "ww_locust_fireball_charge", "off" );
+        self.wa_show_star = undefined;
+    }
+    self.wa_ambient = undefined;
+    self.wa_visual_gun = undefined;
+}
+
+function private gauntlet_display()
+{
+    self.wa_rounds = self getweaponammoclip( self.currentweapon );
+    self.wa_low = 1;
+    if ( self.wa_visual_tail == "_pap" )
+        self.wa_low = 2;
+    if ( self isshooting() && !self ismeleeing() )
+        self.wa_next = "muzzle";
+    else if ( istrue( self.aether_shroud_active ) || istrue( self.time_carrier ) )
+        self.wa_next = "off";
+    else if ( self.wa_rounds == weaponclipsize( self.currentweapon ) )
+        self.wa_next = "full";
+    else if ( self.wa_rounds > self.wa_low )
+        self.wa_next = "medium";
+    else
+        self.wa_next = "low";
+
+    self.wa_next = self.wa_next + self.wa_visual_tail;
+    if ( !isdefined( self.wa_ball ) || self.wa_ball != self.wa_next )
+    {
+        self.wa_ball = self.wa_next;
+        if ( self show( "fireflyww_ball", self.wa_ball ) )
+            used( "gauntlet_ball" );
+    }
+    if ( !isdefined( self.wa_counter ) || self.wa_counter != self.wa_rounds )
+    {
+        self.wa_counter = self.wa_rounds;
+        self show( "fireflyww_ammo_counter", self.wa_counter + "" );
+    }
+}
+
+function private jotunn_windup()
+{
+    level endon( #"game_ended" );
+    self endon( #"disconnect" );
+    self endon( #"wa_restart" );
+    while ( true )
+    {
+        self waittill( #"heavy_melee_in" );
+        if ( level.wa_locust && self holds( "sat_ww_locust_zm" ) && isdefined( self.wa_js_charge ) && self.wa_js_charge > 40 )
+        {
+            self show( "ww_locust_fireball_charge", "on" );
+            self utility::waittill_any_return( "melee_fired", "locust_ww_offhand_both_unequipped", "mantle_start", "death", "weapon_switch_started" );
+            self show( "ww_locust_fireball_charge", "off" );
+        }
+    }
+}
+
 // ---------------------------------------------------------------- shared watchers
 
 function private watch_fired()
@@ -525,6 +712,7 @@ function private watch_missile()
         if ( level.wa_firefly && self holds( "sat_ww_firefly_zm" ) )
         {
             self.wa_gl_shot = gettime();
+            projectile.wa_pap = is_pap( self, self.currentweapon );
             projectile thread gauntlet_stuck( self );
             projectile thread gauntlet_pierce( self );
         }
@@ -554,6 +742,19 @@ function private watch_charge()
     {
         self waittill( #"hash_69562b0de38a064f", state );
         self.wa_state = state;
+
+        if ( level.wa_firefly && self holds( "sat_ww_firefly_zm" ) )
+        {
+            if ( self.wa_state == 1 && !isdefined( self.wa_gl_switch ) )
+            {
+                self.wa_gl_charging = 1;
+                if ( self show( "fireflyww_charge", "start" ) )
+                    used( "gauntlet_native_charge" );
+            }
+            else if ( self.wa_state == 2 )
+                self gauntlet_end_charge();
+            continue;
+        }
 
         if ( level.wa_mantis && self holds_sundergat() )
         {
@@ -757,6 +958,15 @@ function private ufo_fly()
     }
 
     self ufo_clean();
+
+    if ( isdefined( self.owner ) && self.owner holds( "sat_ww_ruby_zm" ) )
+    {
+        self.landing = "on";
+        if ( is_pap( self.owner, self.owner.currentweapon ) )
+            self.landing = "on_pap";
+        if ( self.owner utility::function_7c10ea82c1e305b8( "ww_ruby_replenish", self.landing ) )
+            used( "lgm1_replenish" );
+    }
 
     // reload once the saucers are back
     wait 1.75;
@@ -1008,23 +1218,38 @@ function private ufo_home()
 {
     if ( isdefined( self.owner ) && isalive( self.owner ) )
     {
-        self.home = self.owner getvieworigin() - ( 0, 0, 2 );
+        self.home = self.owner getvieworigin() + rotatevector( ( 0, 0, -2 ), self.owner getplayerangles() );
+        if ( self.owner getcamerathirdperson() && self.owner tagexists( "tag_flash" ) )
+            self.home = self.owner gettagorigin( "tag_flash" );
         self.i = 0;
 
         while ( self.i < self.saucers.size )
         {
             if ( isdefined( self.saucers[ self.i ] ) )
             {
-                self.saucers[ self.i ] unlink();
+                if ( self.saucers[ self.i ] islinked() )
+                    self.saucers[ self.i ] unlink();
                 self.saucers[ self.i ] thread fx_follow( "wa_ufo_return" );
-                self.saucers[ self.i ] moveto( self.home, 0.25 );
+                self.saucers[ self.i ] rotateto( ( 0, self.angles[ 1 ] + 180, 0 ), 0.15 );
+                self.saucers[ self.i ] moveto( self.ent.origin + ufo_offset( self.i, 10, 4 ), 0.1 );
             }
 
             self.i++;
         }
     }
 
-    wait 0.25;
+    wait 0.1;
+    if ( isdefined( self.home ) )
+    {
+        self.i = 0;
+        while ( self.i < self.saucers.size )
+        {
+            if ( isdefined( self.saucers[ self.i ] ) )
+                self.saucers[ self.i ] moveto( self.home, 0.15, 0.05, 0 );
+            self.i++;
+        }
+    }
+    wait 0.15;
 }
 
 function private ufo_clean()
@@ -1174,7 +1399,7 @@ function private ufo_attack()
 {
     self.centre = self.target chest();
     self ufo_spread();
-    self.turn = self.angles[ 1 ];
+    self.turn = self.ent.angles[ 1 ];
     self.tick = 0;
     self.gone = 0;
 
@@ -1220,7 +1445,12 @@ function private ufo_orbit()
         if ( isdefined( self.saucers[ self.i ] ) )
         {
             self.at = self.turn + self.i * 120;
-            self.saucers[ self.i ] moveto( self.centre + ( cos( self.at ) * self.ring, sin( self.at ) * self.ring, 10 + sin( self.at * 2 ) * 14 ), 0.05 );
+            // Bank through the turn and dive toward the target in sequence.
+            self.phase = self.at * 2 + self.tick * 3;
+            self.radius = self.ring * ( 1 - 0.16 * sin( self.phase ) );
+            self.height = 10 + 19 * cos( self.phase );
+            self.saucers[ self.i ] rotateto( ( 8 * sin( self.phase ), self.at + 90, -18 - 9 * cos( self.phase ) ), 0.05 );
+            self.saucers[ self.i ] moveto( self.centre + ( cos( self.at ) * self.radius, sin( self.at ) * self.radius, self.height ), 0.05 );
         }
 
         self.i++;
@@ -1341,8 +1571,26 @@ function private sundergat_soul_run()
         self.ent scriptmodelplayanim( "mp_stand_melee_hit_01_me_fists" );
         self.lit = self.ent show( "fx", "on" );
         note( "sundergat_soul_ghost", self.lit );
-        self.ent moveto( self.pos + self.dir * 110 + ( 0, 0, 45 ), 1.4, 0, 0.8 );
-        wait 1.5;
+        // Break free at impact, then rise as the backwards impulse dies away.
+        self.yaw = self.ent.angles[ 1 ];
+        self.lean = randomfloatrange( -12, 12 );
+        self.ent rotateto( ( -25, self.yaw, self.lean ), 0.2 );
+        self.ent moveto( self.pos + self.dir * 44 + ( 0, 0, 9 ), 0.2, 0, 0.1 );
+        wait 0.2;
+        if ( isdefined( self.ent ) )
+        {
+            self.ent rotateto( ( -8, self.yaw + self.lean, 0 ), 0.65, 0, 0.35 );
+            self.ent moveto( self.pos + self.dir * 98 + ( 0, 0, 36 ), 0.65, 0, 0.35 );
+            wait 0.65;
+        }
+        if ( isdefined( self.ent ) )
+        {
+            self.ent moveto( self.pos + self.dir * 110 + ( 0, 0, 73 ), 0.7, 0.1, 0.35 );
+            wait 0.6;
+            if ( isdefined( self.ent ) )
+                self.ent show( "fx", "off" );
+            wait 0.1;
+        }
     }
 
     if ( isdefined( self.ent ) )
@@ -1472,7 +1720,7 @@ function private sundergat_fired()
 function private sundergat_purge()
 {
     level endon( #"game_ended" );
-    fx_at( "wa_purge", self.from + self.dir * 60 + ( 0, 0, 40 ) );
+    self thread purge_wave();
     self.list = getaiarrayinradius( self.from, 200 );
     self.i = 0;
 
@@ -1498,7 +1746,6 @@ function private sundergat_purge()
             self.far = self.hit[ "position" ];
         }
 
-        fx_at( "wa_soul", self.far );
         self thread soul_beam();
 
         if ( distance( self.eye, self.far ) > 200 )
@@ -1533,11 +1780,33 @@ function private sundergat_purge()
 }
 
 // The blue beam of a shot let go on the heartbeat.
+function private purge_wave()
+{
+    level endon( #"game_ended" );
+    self.wave_start = self.eye - ( 0, 0, 14 );
+    self.wave_end = self.wave_start + self.dir * 185;
+    self.wave_trace = trace::ray_trace( self.wave_start, self.wave_end, self.owner, trace::create_contents( 0, 1, 0, 1, 1, 1 ) );
+    if ( isdefined( self.wave_trace ) && isdefined( self.wave_trace[ "position" ] ) )
+        self.wave_end = self.wave_trace[ "position" ];
+    self.wave = spawn( "script_model", self.wave_start + ( self.wave_end - self.wave_start ) * 0.2 );
+    if ( !isdefined( self.wave ) )
+        return;
+    self.wave setmodel( "tag_origin" );
+    self.wave.angles = vectortoangles( self.dir );
+    self.wave thread fx_follow( "wa_purge" );
+    wait 0.05;
+    self.wave moveto( self.wave_end, 0.2, 0, 0.1 );
+    wait 0.45;
+    if ( isdefined( self.wave ) )
+        self.wave delete();
+}
+
+// The heartbeat bolt travels out to the traced hit and collapses from the muzzle.
 function private soul_beam()
 {
     level endon( #"game_ended" );
     self.near_ent = spawn( "script_model", self.eye + self.dir * 40 - ( 0, 0, 8 ) );
-    self.far_ent = spawn( "script_model", self.far );
+    self.far_ent = spawn( "script_model", self.eye + self.dir * 48 );
 
     if ( isdefined( self.near_ent ) && isdefined( self.far_ent ) && isdefined( level._effect[ "wa_soul_beam" ] ) )
     {
@@ -1545,7 +1814,12 @@ function private soul_beam()
         self.far_ent setmodel( "tag_origin" );
         waitframe();
         self.beam_fx = playfxontagsbetweenclients( level._effect[ "wa_soul_beam" ], self.near_ent, "tag_origin", self.far_ent, "tag_origin" );
-        wait 0.4;
+        self.far_ent moveto( self.far, 0.1 );
+        wait 0.1;
+        fx_at( "wa_soul", self.far );
+        wait 0.1;
+        self.near_ent moveto( self.far, 0.1 );
+        wait 0.1;
 
         if ( isdefined( self.beam_fx ) )
         {
@@ -1748,13 +2022,8 @@ function private hornet_pool()
     {
         self.off = "off";
         self hornet_pool_add( "scriptable_zombie_frost_aoe", self.pos, "on" );
-        self.i = 0;
-
-        while ( self.i < 3 )
-        {
-            self hornet_pool_add( "scriptable_zombie_frost_aoe", self.pos + ( cos( self.i * 120 ) * 60, sin( self.i * 120 ) * 60, 0 ), "on" );
-            self.i++;
-        }
+        if ( self.pools > 0 )
+            self thread hornet_ripple();
     }
 
     if ( self.pools == 0 )
@@ -1774,6 +2043,25 @@ function private hornet_pool()
     else
     {
         used( "hornet_pools_green" );
+    }
+}
+
+// Bloom outward after contact. Each patch is retired by hornet_pool_end.
+function private hornet_ripple()
+{
+    level endon( #"game_ended" );
+    self endon( #"wa_pool_done" );
+    self.ripple = 0;
+    self.bearing = randomfloatrange( 0, 120 );
+    while ( self.ripple < 3 )
+    {
+        wait 0.05;
+        self.edge = self.pos + ( cos( self.bearing ) * 60, sin( self.bearing ) * 60, 0 );
+        self.surface = trace::ray_trace( self.edge + ( 0, 0, 24 ), self.edge - ( 0, 0, 24 ) );
+        if ( isdefined( self.surface ) && isdefined( self.surface[ "position" ] ) && self.surface[ "fraction" ] < 1 )
+            self hornet_pool_add( "scriptable_zombie_frost_aoe", self.surface[ "position" ], "on" );
+        self.ripple++;
+        self.bearing += 120;
     }
 }
 
@@ -1801,6 +2089,7 @@ function private hornet_pool_add( name, pos, state )
 
 function private hornet_pool_end()
 {
+    self notify( #"wa_pool_done" );
     self.i = 0;
 
     while ( self.i < self.pools )
@@ -1882,14 +2171,41 @@ function private hornet_cat_run()
         self.pos = self.hit[ "position" ];
     }
 
-    self.cat = spawn( "script_model", self.pos );
+    self.cat = spawn( "script_model", self.pos + ( 0, 0, 34 ) );
 
     if ( isdefined( self.cat ) )
     {
         self.cat.angles = ( 0, self.yaw, 0 );
         self.cat setmodel( "sat_zm_automata_toy_beckoning_cat_equipment" );
         fx_timed( "wa_spirit_burst", self.pos + ( 0, 0, 8 ), 1.5 );
-        wait randomfloatrange( 4, 6 );
+        self.until = gettime() + randomint( 2001 ) + 4000;
+        self.cat moveto( self.pos, 0.25, 0.2, 0 );
+        self.cat rotateto( ( 12, self.yaw, 0 ), 0.25 );
+        wait 0.25;
+        self.cat rotateto( ( -16, self.yaw, 0 ), 0.2 );
+        self.cat moveto( self.pos + ( 0, 0, 4 ), 0.2, 0, 0.1 );
+        wait 0.2;
+        self.cat moveto( self.pos, 0.2 );
+        self.cat rotateto( ( 0, self.yaw, 0 ), 0.2 );
+        wait 0.25;
+        // The original chooses zero, one or two circles before sitting.
+        self.steps = randomint( 3 ) * 16;
+        self.step = 0;
+        self.side = ( sin( self.yaw ) * -1, cos( self.yaw ), 0 );
+        while ( self.step < self.steps && isdefined( self.cat ) )
+        {
+            self.step++;
+            self.heading = self.yaw + self.step * 22.5;
+            self.foot = self.pos + self.side * 11 + ( sin( self.heading ) * 11, cos( self.heading ) * -11, ( self.step % 2 ) * 2 );
+            self.cat moveto( self.foot, 0.1 );
+            self.cat rotateto( ( 0, self.heading, -7 ), 0.1 );
+            wait 0.1;
+        }
+        if ( isdefined( self.cat ) )
+        {
+            self.cat rotateto( ( 0, self.yaw, 0 ), 0.15 );
+            wait max( 0.15, ( self.until - gettime() ) * 0.001 );
+        }
     }
 
     fx_timed( "wa_spirit_burst", self.pos + ( 0, 0, 8 ), 1.5 );
@@ -2172,8 +2488,17 @@ function private scarab_cyclone()
     }
 
     // the spinning fire tornado of the Wildfire field upgrade, there on every map
-    self.ent setmodel( "tag_origin_firestorm" );
-    self.lit = self.ent show( "particle", "particle" );
+    // Keep the damage centre on the original path. Let the visible column
+    // curl around it while idle, then centre it on the chase.
+    self.ent setmodel( "tag_origin" );
+    self.column = spawn( "script_model", self.pos );
+    if ( !isdefined( self.column ) )
+        self.column = self.ent;
+    self.column setmodel( "tag_origin_firestorm" );
+    self.lit = self.column show( "particle", "particle" );
+    self.drift = randomfloatrange( 0, 360 );
+    if ( self.column != self.ent )
+        self thread scarab_swirl();
     note( "scarab_tornado_shown", self.lit );
     self.spinning = 0;
     fx_timed( "wa_cyclone_start", self.pos, 2 );
@@ -2191,7 +2516,13 @@ function private scarab_cyclone()
 
     if ( isdefined( self.ent ) )
     {
-        self.ent show( "particle", "off" );
+        self notify( #"wa_swirl_done" );
+        if ( isdefined( self.column ) )
+        {
+            self.column show( "particle", "off" );
+            if ( self.column != self.ent )
+                self.column delete();
+        }
         fx_timed( "wa_cyclone_end", self.ent.origin, 2 );
         waitframe();
 
@@ -2257,6 +2588,22 @@ function private scarab_spin_end()
     }
 }
 
+function private scarab_swirl()
+{
+    level endon( #"game_ended" );
+    self endon( #"wa_swirl_done" );
+    while ( isdefined( self.column ) && isdefined( self.ent ) )
+    {
+        self.drift += 18;
+        self.width = 14;
+        if ( isdefined( self.prey ) )
+            self.width = 4;
+        self.column moveto( self.ent.origin + ( cos( self.drift ) * self.width, sin( self.drift ) * self.width, 0 ), 0.1 );
+        self.column rotateto( ( 0, self.drift * 2, 0 ), 0.1 );
+        wait 0.1;
+    }
+}
+
 function private scarab_chase()
 {
     self.list = getaiarrayinradius( self.ent.origin, 192 );
@@ -2318,21 +2665,27 @@ function private jotunn_charge( amount )
 
     self.wa_js_charge = clamp( self.wa_js_charge + amount, 0, 100 );
 
+    if ( !self holds( "sat_ww_locust_zm" ) )
+        return;
+    self.wa_js_tail = "";
+    if ( is_pap( self, self.currentweapon ) )
+        self.wa_js_tail = "_pap";
+
     if ( self.wa_js_charge >= 100 )
     {
-        self.wa_js_shown = self utility::function_32b24db3127bff40( "ww_locust_charge", "max_charge" );
+        self.wa_js_shown = self utility::function_32b24db3127bff40( "ww_locust_charge", "max_charge" + self.wa_js_tail );
     }
     else if ( self.wa_js_charge >= 80 )
     {
-        self.wa_js_shown = self utility::function_32b24db3127bff40( "ww_locust_charge", "high_charge" );
+        self.wa_js_shown = self utility::function_32b24db3127bff40( "ww_locust_charge", "high_charge" + self.wa_js_tail );
     }
     else if ( self.wa_js_charge >= 40 )
     {
-        self.wa_js_shown = self utility::function_32b24db3127bff40( "ww_locust_charge", "low_charge" );
+        self.wa_js_shown = self utility::function_32b24db3127bff40( "ww_locust_charge", "low_charge" + self.wa_js_tail );
     }
     else
     {
-        self.wa_js_shown = self utility::function_32b24db3127bff40( "ww_locust_charge", "no_charge" );
+        self.wa_js_shown = self utility::function_32b24db3127bff40( "ww_locust_charge", "no_charge" + self.wa_js_tail );
     }
 }
 
@@ -2397,16 +2750,10 @@ function private watch_finisher()
             self.wa_js_pos = self.wa_js_hit[ "position" ];
         }
 
-        fx_at( "wa_soul", self.wa_js_pos );
-
+        // Flash at contact, then a larger fire burst on the upgraded finisher.
+        fx_timed( "wa_fire_impact", self.wa_js_pos, 0.6 );
         if ( is_pap( self, self.currentweapon ) )
-        {
-            fx_timed( "wa_frost_pap", self.wa_js_pos, 1.5 );
-        }
-        else
-        {
-            fx_timed( "wa_frost", self.wa_js_pos, 1.5 );
-        }
+            fx_timed( "wa_cyclone_start", self.wa_js_pos, 1 );
 
         self.wa_js_n = hurt_radius( self, self.wa_js_pos, 96, 4750, "MOD_FIRE", self.currentweapon );
         used( "jotunn_finishers" );
@@ -2475,7 +2822,8 @@ function private gauntlet_heal( amount )
     {
         note( "gauntlet_health_after_heal", self.health );
         used( "gauntlet_heals" );
-        self thread gauntlet_heal_glow();
+        if ( self holds( "sat_ww_firefly_zm" ) && !isdefined( self.wa_gl_switch ) )
+            self thread gauntlet_heal_glow();
     }
 }
 
@@ -2485,8 +2833,10 @@ function private gauntlet_heal_glow()
     self endon( #"wa_heal_glow" );
     level endon( #"game_ended" );
     self endon( #"disconnect" );
+    self.wa_heal_lit = 1;
     self show( "lightray_fx", "on" );
     wait 2;
+    self.wa_heal_lit = undefined;
     self show( "lightray_fx", "off" );
 }
 
@@ -2507,7 +2857,19 @@ function private gauntlet_plant( target )
     }
 
     self.wa_spike.angles = self.angles;
-    self.wa_spike setmodel( "wpn_sat_vm_ww_firefly_spike" );
+    // Scarab also registers Firefly's world models in its network model list.
+    self.wa_spike.wa_tail = "";
+    if ( self.wa_pap )
+        self.wa_spike.wa_tail = "_pap";
+    self.wa_model = "wpn_sat_wm_ww_firefly_spike" + self.wa_spike.wa_tail;
+    if ( getdvar( "g_mapname", "" ) == "zm_sat_scarab" && modelexists( self.wa_model ) )
+    {
+        self.wa_spike setmodel( self.wa_model );
+        if ( self.wa_spike show( "vfx", "active" + self.wa_spike.wa_tail ) )
+            used( "gauntlet_native_spike" );
+    }
+    else
+        self.wa_spike setmodel( "wpn_sat_vm_ww_firefly_spike" );
     self.wa_spike.wa_owner = self.wa_owner;
     self.wa_spike.wa_passed = 0;
 
@@ -2696,7 +3058,16 @@ function private gauntlet_return()
     if ( isdefined( self.wa_owner ) && isalive( self.wa_owner ) )
     {
         self.wa_goal = self.wa_owner getvieworigin() - ( 0, 0, 8 );
-        fx_at( "wa_recall", self.origin );
+        if ( self show( "vfx", "trail" + self.wa_tail ) )
+        {
+            self show( "fx_aux", "back_trace" + self.wa_tail );
+            used( "gauntlet_native_recall" );
+        }
+        else
+        {
+            // The Dark Flare impact can loop. Delete its carrier after the flash.
+            fx_timed( "wa_recall", self.origin, 0.25 );
+        }
         self.wa_hits = 0;
 
         if ( isdefined( self.wa_target ) && can_hurt( self.wa_target, self.wa_owner ) )
@@ -2721,8 +3092,21 @@ function private gauntlet_return()
             self.wa_owner gauntlet_heal( self.wa_heal * 5 );
         }
 
-        self moveto( self.wa_goal, 0.25 );
-        wait 0.25;
+        // A delayed recall can finish after a swap. Hide the returning model
+        // before it reaches the new weapon, but still award ammo and healing.
+        // Track the moving muzzle without changing the damage trace or ammo timing.
+        self.wa_steps = 5;
+        while ( self.wa_steps > 0 && isdefined( self.wa_owner ) && isalive( self.wa_owner ) )
+        {
+            if ( !self.wa_owner holds( "sat_ww_firefly_zm" ) || isdefined( self.wa_owner.wa_gl_switch ) )
+                break;
+            self.wa_dest = self.wa_owner getvieworigin() + rotatevector( ( 18, -2, -4 ), self.wa_owner getplayerangles() );
+            if ( self.wa_owner getcamerathirdperson() && self.wa_owner tagexists( "tag_flash" ) )
+                self.wa_dest = self.wa_owner gettagorigin( "tag_flash", 1 );
+            self moveto( self.wa_dest, self.wa_steps * 0.05 );
+            wait 0.05;
+            self.wa_steps--;
+        }
 
         if ( isdefined( self.wa_owner ) && isalive( self.wa_owner ) && self.wa_owner hasweapon( self.wa_weapon ) )
         {
@@ -2743,3 +3127,4 @@ function private gauntlet_ammo()
 
     self.wa_owner setweaponammostock( self.wa_weapon, self.wa_owner getweaponammostock( self.wa_weapon ) + 1 );
 }
+
